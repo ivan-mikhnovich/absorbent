@@ -59,7 +59,7 @@
 
 ## Публикация выпуска
 
-Пакета в PyPI нет: канал доставки — GitHub Releases, а образ в Docker Hub
+Пакета в PyPI нет: канал доставки — GitHub Releases, а образ в GitHub Container Registry (`ghcr.io/ivan-mikhnovich/absorbent`)
 публикует workflow `Docker` при пуше тега `v*` в удалённый `github`. Выпуск
 проводит агент целиком, от человека нужно только решение о содержании выпуска.
 
