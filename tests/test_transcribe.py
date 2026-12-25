@@ -10,10 +10,12 @@ import wave
 from dataclasses import replace
 from pathlib import Path
 
+import httpx2
 import pytest
 
 from absorbent.audio import AudioError, AudioTrack, probe_audio_tracks
-from absorbent.config import ConfigError, ModelSpec, Provider
+from absorbent.api import JournalHTTPClient
+from absorbent.config import ConfigError, ModelSpec, Provider, load_config
 from absorbent.events import Journal, stage
 from absorbent.transcribe import STTError, _extract_audio, run_stt
 
@@ -382,6 +384,104 @@ def test_voxtral_key_required(media, fake_openai, monkeypatch):
     monkeypatch.delenv("TEST_STT_KEY", raising=False)
     with pytest.raises(ConfigError, match="TEST_STT_KEY"):
         media["run"]("voxtral", provider=replace(PROVIDER, api_key_env="TEST_STT_KEY"))
+
+
+@pytest.fixture
+def deepgram(media, sample_config, monkeypatch):
+    """Запускать штатную модель с локальным транспортом вместо сети."""
+    provider, model = load_config(str(sample_config)).resolve("stt", "deepgram-nova-3")
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "test-token")
+    requests = []
+
+    def run(response, **kwargs):
+        def handle(request):
+            requests.append(request)
+            if isinstance(response, Exception):
+                raise response
+            return response
+
+        def client(**options):
+            return JournalHTTPClient(transport=httpx2.MockTransport(handle), trust_env=False, **options)
+
+        monkeypatch.setattr("absorbent.transcribe.JournalHTTPClient", client)
+        return media["run"](model=model, provider=provider, **kwargs)
+
+    return run, requests
+
+
+def _deepgram_response(utterances, languages=None, transcript=""):
+    alternative = {"transcript": transcript, "languages": languages}
+    return httpx2.Response(200, json={"results": {
+        "channels": [{"alternatives": [alternative]}], "utterances": utterances,
+    }})
+
+
+def test_deepgram_multilingual_tracks_journal_and_cache(deepgram, media, tmp_path):
+    run, requests = deepgram
+    media["tracks"] = [audio_track(2, 4), audio_track(7)]
+    response = _deepgram_response([
+        {"start": 0.1, "end": 1.5, "transcript": "  Дальше — training set. ", "speaker": 0},
+        {"start": 2, "end": 3, "transcript": "Right.", "speaker": 1},
+    ], ["ru", "en"])
+    path = tmp_path / "events.jsonl"
+    with Journal(path), stage("stt"):
+        assert run(response, audio_tracks=[2, 7]) is None
+    assert not (tmp_path / "language.txt").exists()
+    assert [(s["start"], s["end"], s["speaker"], s["text"]) for s in media["read"]()] == [
+        (0.1, 1.5, "stream:7:0", "Дальше — training set."), (2, 3, "stream:7:1", "Right."),
+        (4.1, 5.5, "stream:2:0", "Дальше — training set."), (6, 7, "stream:2:1", "Right."),
+    ]
+    run(response, audio_tracks=[2, 7], track_speakers={7: "Лектор"})
+    assert media["read"]()[0]["speaker"] == "Лектор"
+    assert len(requests) == 2
+    request = requests[0]
+    assert request.method == "POST" and request.url.path == "/v1/listen"
+    assert request.headers["Authorization"] == "Token test-token"
+    assert request.headers["Content-Type"] == "audio/wav"
+    assert request.content == b"dummy extracted audio"
+    assert dict(request.url.params) == {
+        "language": "multi", "model": "nova-3", "utterances": "true",
+        "diarize_model": "latest", "punctuate": "true",
+    }
+    journal = path.read_text()
+    assert "test-token" not in journal and "training set" not in journal
+    ends = [row for row in map(json.loads, journal.splitlines()) if row["event"] == "api_request_end"]
+    assert [(row["stage"], row["provider"], row["model"], row["status_code"]) for row in ends] == [
+        ("stt", "deepgram", "nova-3", 200), ("stt", "deepgram", "nova-3", 200),
+    ]
+
+
+@pytest.mark.parametrize("language", ["en", "ru"])
+def test_deepgram_single_language_and_silence(deepgram, media, language):
+    run, requests = deepgram
+    assert run(_deepgram_response([], [language])) == language
+    assert media["read"]() == []
+    assert run(_deepgram_response([], [language])) == language
+    assert run(_deepgram_response([]), language=language) == language
+    assert [r.url.params["language"] for r in requests] == ["multi", language]
+
+
+@pytest.mark.parametrize(("response", "error"), [
+    (httpx2.Response(401, text="test-token"), "HTTP 401"),
+    (httpx2.ReadTimeout("test-token"), "ReadTimeout"),
+    (httpx2.Response(200, text="invalid"), "некорректный ответ"),
+    (_deepgram_response([], transcript="лекция"), "без временных границ"),
+    (_deepgram_response([{"start": 5, "end": 2, "transcript": "текст"}]), "сегменты"),
+    (_deepgram_response([], "en"), "некорректный ответ"),
+])
+def test_deepgram_failures_are_not_cached(deepgram, tmp_path, response, error):
+    run, requests = deepgram
+    with pytest.raises(STTError, match=error) as exc:
+        run(response)
+    assert "test-token" not in str(exc.value)
+    assert not (tmp_path / "transcript.json").exists()
+    assert run(_deepgram_response([])) is None
+    assert len(requests) == 2
+
+
+def test_deepgram_rejects_foreign_key(media):
+    with pytest.raises(ConfigError, match="DEEPGRAM_API_KEY"):
+        media["run"]("deepgram", provider=replace(PROVIDER, api_key_env="MISTRAL_API_KEY"))
 
 
 def test_unknown_backend(media):

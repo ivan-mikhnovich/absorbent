@@ -351,6 +351,18 @@ class TestMain:
         assert "неизвестная модель 'nope'" in err
         assert "aa" in err
 
+    @pytest.mark.parametrize("value", [None, "", "   "])
+    def test_deepgram_requires_key_before_processing(self, sample_config, monkeypatch, capsys, value):
+        if value is None:
+            monkeypatch.delenv("DEEPGRAM_API_KEY", raising=False)
+        else:
+            monkeypatch.setenv("DEEPGRAM_API_KEY", value)
+        source = sample_config.with_name("lecture.m4a")
+        source.touch()
+        assert main([str(source), "--config", str(sample_config), "--stt", "deepgram-nova-3"]) == 2
+        assert "DEEPGRAM_API_KEY" in capsys.readouterr().err
+        assert not source.with_suffix("").exists()
+
     def test_missing_config_file(self, capsys: pytest.CaptureFixture) -> None:
         code = main(["/tmp/whatever.mp4", "--config", "/nonexistent/config.yaml"])
         assert code == 2

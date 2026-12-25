@@ -14,6 +14,9 @@ providers:
   mistral:
     base_url: https://api.mistral.ai/v1
     api_key_env: MISTRAL_API_KEY
+  deepgram:
+    base_url: https://api.deepgram.com/v1
+    api_key_env: DEEPGRAM_API_KEY
 
 stt:
   whisper-turbo:
@@ -24,6 +27,10 @@ stt:
     backend: voxtral
     provider: mistral
     model: voxtral-mini-latest
+  deepgram-nova-3:
+    backend: deepgram
+    provider: deepgram
+    model: nova-3
 
 vision:
   deepseek-flash:

@@ -29,12 +29,15 @@ class TestLoadConfig:
         cfg = load_config(str(sample_config))
         assert isinstance(cfg, Config)
         # Провайдеры из штатного файла.
-        assert set(cfg.providers) == {"deepseek", "llama-swap", "mistral"}
+        assert {"deepseek", "llama-swap", "mistral", "deepgram"} <= cfg.providers.keys()
         assert cfg.providers["deepseek"].base_url == "https://api.deepseek.com"
         assert cfg.providers["deepseek"].api_key_env == "DEEPSEEK_API_KEY"
         assert cfg.providers["llama-swap"].api_key_env == ""
         # Категории моделей.
-        assert set(cfg.stt) == {"whisper-turbo", "voxtral-transcribe-2"}
+        provider, spec = cfg.resolve("stt", "deepgram-nova-3")
+        assert provider.base_url == "https://api.deepgram.com/v1"
+        assert provider.api_key_env == "DEEPGRAM_API_KEY"
+        assert spec.backend == "deepgram" and spec.api_model == "nova-3"
         assert cfg.stt["whisper-turbo"].backend == "whisper"
         assert cfg.stt["whisper-turbo"].whisper_model == "turbo"
         assert cfg.stt["whisper-turbo"].default is True

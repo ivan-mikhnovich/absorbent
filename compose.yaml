@@ -19,6 +19,7 @@ services:
     environment:
       - DEEPSEEK_API_KEY
       - MISTRAL_API_KEY
+      - DEEPGRAM_API_KEY
     volumes:
       # Рабочие файлы: записи, колоды, результаты.
       - ./data:/data

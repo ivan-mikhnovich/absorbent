@@ -55,7 +55,7 @@ absorbent talk.webm --language en --output-language ru
 ```
 
 - `--slides` принимает файл или каталог с материалами. Для PDF нужны `pdftoppm` и `pdfinfo` из Poppler, для офисных документов — ещё и LibreOffice. Фотографии можно передавать напрямую.
-- `--language` задаёт язык речи. Для двуязычной лекции оставьте `auto`. `--output-language` задаёт язык конспекта: `ru` или `en`.
+- `--language` задаёт язык речи. Для двуязычной лекции выберите `--stt deepgram-nova-3` и оставьте `--language auto`. `--output-language` задаёт язык конспекта: `ru` или `en`.
 - `--flat` сохраняет результат рядом с записью. Для `lecture.mp4` это `lecture.md`, `lecture.html`, `lecture.pdf`, расшифровка `lecture.json` и каталог `lecture.images/`.
 
 Если `lecture.pdf` — презентация лектора, запустите `absorbent lecture.mp4 --slides lecture.pdf` без `--flat`.
@@ -111,7 +111,7 @@ absorbent recording.mka \
 ```
 
 Указывайте имя только для дорожки, на которой говорит один человек.
-Без `--track-speaker` Whisper не различает говорящих. Облачный Voxtral различает их внутри каждой дорожки.
+Без `--track-speaker` Whisper не различает говорящих. Voxtral и Deepgram различают их внутри каждой дорожки.
 
 Absorbent совмещает реплики по времени и сохраняет одновременные ответы.
 Не выбирайте общую запись вместе с отдельными микрофонами: реплики будут повторяться.
@@ -136,6 +136,7 @@ absorbent lecture.mp4 --min-scene-seconds 2 --force
 В [config.yaml](config.yaml) перечислены доступные модели и имена переменных с ключами API.
 
 - `--stt voxtral-transcribe-2` отправляет аудио в Mistral вместо локального распознавания. Нужен `MISTRAL_API_KEY`.
+- `--stt deepgram-nova-3` отправляет аудио в Deepgram. Нужен `DEEPGRAM_API_KEY`.
 - `--vision-model` выбирает модель для описания изображений.
 - `--llm-model` выбирает модель для краткого обзора и итогового конспекта.
 
@@ -144,6 +145,26 @@ absorbent lecture.mp4 --min-scene-seconds 2 --force
 
 Чтобы ограничить число одновременных запросов с изображениями, задайте, например, `batch_size: 4` в настройках провайдера.
 Значение `batch_size` у конкретной модели в разделе `vision` имеет приоритет.
+
+## Распознавание речи в Deepgram
+
+Задайте в окружении `DEEPGRAM_API_KEY` для распознавания речи и `DEEPSEEK_API_KEY` для описания слайдов и составления конспекта.
+Если у вас старый файл настроек, скопируйте из [config.yaml](config.yaml) записи `providers.deepgram` и `stt.deepgram-nova-3`.
+
+```bash
+absorbent lecture.m4a --slides slides.pdf --stt deepgram-nova-3
+```
+
+Для Docker передайте оба ключа: `-e DEEPGRAM_API_KEY -e DEEPSEEK_API_KEY`.
+В мастере выберите `deepgram-nova-3` в дополнительных настройках распознавания речи.
+
+По умолчанию `--language auto` включает [многоязычный режим Nova-3](https://developers.deepgram.com/docs/nova-3-language-prompting).
+Например, лектор может перейти с русского на английский посреди фразы.
+Чтобы распознать всю запись на одном языке, укажите `--language ru` или `--language en`.
+
+Absorbent извлекает каждую выбранную дорожку в WAV и отправляет её в Deepgram отдельным запросом.
+Обработка кадров, подготовка слайдов и сборка PDF остаются на вашем компьютере.
+Absorbent не загружает модель Whisper, но она и PyTorch пока входят в установку.
 
 ## Повторный запуск и диагностика
 

@@ -475,8 +475,8 @@ def _essentials(console: Console, cfg: Config, tokens: list[str]) -> bool:
 
 def _advanced(console: Console, cfg: Config, tokens: list[str]) -> bool:
     """Блок «дополнительно»: языки, модели этапов, числа, --force и --skip-render."""
-    language = console.select("Язык речи", "Подсказка распознавания речи (--language; "
-                             "auto — детекция, для двуязычных лекций):",
+    language = console.select("Язык речи", "В режиме auto Deepgram распознаёт смену языков, "
+                             "Whisper определяет один язык на дорожку:",
                              [("auto", "auto"), ("ru", "ru"), ("en", "en")], default="auto")
     if language is None:
         return False

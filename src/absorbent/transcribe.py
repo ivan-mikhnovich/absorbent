@@ -12,9 +12,11 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Iterator
 
-from absorbent.api import create_client
+import httpx2
+
+from absorbent.api import JournalHTTPClient, create_client
 from absorbent.audio import AudioTrack, probe_audio_tracks, select_audio_tracks
-from absorbent.config import ModelSpec, Provider, api_key_from
+from absorbent.config import ModelSpec, Provider, api_key_from, deepgram_api_key
 from absorbent.events import api_call, current_journal, report_progress, skip_stage
 
 
@@ -192,6 +194,44 @@ def _voxtral_transcribe(spec: ModelSpec, provider: Provider, audio_path: Path, l
     return segments, data.get("language") or None
 
 
+def _deepgram_transcribe(spec: ModelSpec, provider: Provider, audio_path: Path,
+                         language: str) -> tuple[list[dict], str | None]:
+    """Передать одну дорожку в Deepgram и получить реплики с границами в секундах."""
+    params = {
+        "model": spec.api_model, "language": "multi" if language == "auto" else language,
+        "utterances": "true", "punctuate": "true", "diarize_model": "latest",
+    }
+    headers = {"Authorization": f"Token {deepgram_api_key(provider)}", "Content-Type": "audio/wav"}
+    try:
+        with (JournalHTTPClient(follow_redirects=False) as client, audio_path.open("rb") as audio,
+              api_call("stt", provider.name, spec.api_model)):
+            response = client.post(f"{provider.base_url.rstrip('/')}/listen", params=params,
+                                   headers=headers, content=audio)
+    except httpx2.HTTPError as exc:
+        raise STTError(f"ошибка связи с Deepgram: {type(exc).__name__}") from None
+    if not response.is_success:
+        raise STTError(f"Deepgram: HTTP {response.status_code}")
+
+    try:
+        results = response.json()["results"]
+        alternative = results["channels"][0]["alternatives"][0]
+        segments = [
+            {"start": row["start"], "end": row["end"], "text": text, "speaker": row.get("speaker")}
+            for row in results["utterances"] if (text := row["transcript"].strip())
+        ]
+        if not segments and alternative["transcript"].strip():
+            raise STTError("Deepgram вернул текст без временных границ реплик")
+        languages = alternative.get("languages") or []
+        if not isinstance(languages, list) or not all(isinstance(code, str) for code in languages):
+            raise ValueError
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        raise STTError("некорректный ответ Deepgram") from None
+    # Для многоязычной дорожки нельзя указать один язык в language.txt.
+    if language != "auto":
+        return segments, language
+    return segments, languages[0] if len(languages) == 1 else None
+
+
 def run_stt(spec: ModelSpec, provider: Provider, input_path: Path, language: str, out_json: Path,
             work_dir: Path, force: bool = False, *, audio_tracks: list[int] | None = None,
             track_speakers: dict[int, str] | None = None) -> str | None:
@@ -203,7 +243,7 @@ def run_stt(spec: ModelSpec, provider: Provider, input_path: Path, language: str
     Старый transcript.json без соответствующего манифеста кэшем не считается.
     """
     selected = select_audio_tracks(probe_audio_tracks(input_path), audio_tracks, track_speakers)
-    if spec.backend not in ("whisper", "voxtral"):
+    if spec.backend not in ("whisper", "voxtral", "deepgram"):
         raise STTError(f"неизвестный backend распознавания: '{spec.backend}'")
     try:
         stat = input_path.stat()
@@ -263,6 +303,8 @@ def run_stt(spec: ModelSpec, provider: Provider, input_path: Path, language: str
                 segments, detected = _whisper_transcribe(
                     model, audio_path, language, completed=completed, total=total, duration=duration,
                 )
+            elif spec.backend == "deepgram":
+                segments, detected = _deepgram_transcribe(spec, provider, audio_path, language)
             else:
                 segments, detected = _voxtral_transcribe(spec, provider, audio_path, language, duration)
             if not _valid_segments(segments):

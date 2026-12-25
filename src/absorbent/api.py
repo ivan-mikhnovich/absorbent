@@ -100,6 +100,8 @@ class JournalHTTPClient(httpx2.Client):
         journal.write("api_request_start", request_id=attempt.request_id, **attempt.fields)
 
     def _response(self, response: httpx2.Response) -> None:
+        if self._pending.get() is None:
+            return
         # Хук вызывается до чтения тела; буфер нужен и журналу, и последующему разбору SDK.
         response.read()
         usage = _usage(response)

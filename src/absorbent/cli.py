@@ -10,7 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from absorbent.audio import AudioError, probe_audio_tracks
-from absorbent.config import Config, ConfigError, load_config
+from absorbent.config import Config, ConfigError, deepgram_api_key, load_config
 from absorbent.events import Journal, JournalError
 from absorbent.outputs import check_batch
 from absorbent.slides import SlidesError, resolve_slide_sources
@@ -63,13 +63,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--track-speaker", type=_track_speaker, action="append",
                         default=[], metavar="INDEX=NAME",
                         help="на выбранной дорожке говорит только NAME; "
-                             "без привязки: Voxtral — диаризация, Whisper — говорящий неизвестен")
+                             "без привязки Voxtral и Deepgram различают говорящих, Whisper — нет")
     parser.add_argument(
         "--language",
         choices=("ru", "en", "auto"),
         default="auto",
-        help="подсказка языка для распознавания речи: ru, en или auto "
-             "(по умолчанию auto; ru/en форсируют весь файл как один язык)",
+        help="язык речи: ru или en для всей записи; по умолчанию auto "
+             "(Deepgram распознаёт смену языков, Whisper определяет один язык на дорожку)",
     )
     parser.add_argument(
         "--output-language",
@@ -161,8 +161,10 @@ def collect_inputs(raw: str, recursive: bool = False) -> list[Path]:
 
 
 def _validate_models(cfg: Config, args: argparse.Namespace) -> None:
-    """Ранняя проверка имён моделей: ошибка печатает допустимые имена категории."""
-    cfg.resolve("stt", args.stt)
+    """Проверить имена моделей и ключ Deepgram до обработки записей."""
+    provider, spec = cfg.resolve("stt", args.stt)
+    if args.input is not None and spec.backend == "deepgram":
+        deepgram_api_key(provider)
     cfg.resolve("vision", args.vision_model)
     cfg.resolve("llm", args.llm_model)
 

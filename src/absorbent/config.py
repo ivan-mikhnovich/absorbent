@@ -32,7 +32,7 @@ DEFAULT_BATCH_SIZE: int = 1
 
 @dataclass
 class Provider:
-    """Провайдер OpenAI-совместимого API."""
+    """Настройки доступа к API провайдера."""
 
     name: str
     base_url: str
@@ -116,6 +116,16 @@ def api_key_from(provider: Provider) -> str | None:
     if not value:
         raise ConfigError(f"missing env var {provider.api_key_env}")
     return value
+
+
+def deepgram_api_key(provider: Provider) -> str:
+    """Не отправлять в Deepgram заглушку или ключ другого сервиса."""
+    if provider.api_key_env != "DEEPGRAM_API_KEY":
+        raise ConfigError("для Deepgram укажите api_key_env: DEEPGRAM_API_KEY")
+    key = api_key_from(provider)
+    if not key or not key.strip():
+        raise ConfigError("не задана переменная DEEPGRAM_API_KEY")
+    return key
 
 
 def _positive_batch_size(value: object, message: str) -> int:
